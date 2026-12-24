@@ -342,7 +342,7 @@
           h('thead', { clase: 'oculto' }, h('tr', {}, h('th', { scope: 'col' }, 'Examen'), h('th', { scope: 'col' }, 'Resultado'))),
           h('tbody', {}, g.items.map(function (x) {
             return h('tr', {}, h('th', { scope: 'row' }, x.nombre),
-              h('td', {}, x.valor, x.aviso && h('small', { clase: /^Parece [a-z ]+$/.test(x.aviso) ? '' : 'ojo' }, x.aviso)));
+              h('td', {}, x.valor, x.nota && h('small', {}, x.nota), x.aviso && h('small', { clase: 'ojo' }, x.aviso)));
           })));
       })),
       !a.grupos.length && h('p', {}, 'Todavía no hay resultados en el registro para esta atención.'),
@@ -379,7 +379,6 @@
                 h('tbody', {}, r.examenes.map(function (e) { return h('tr', {}, h('th', { scope: 'row' }, e.examen), h('td', {}, miles(e.pedidos)), h('td', {}, miles(e.sin))); })))),
             h('li', {}, '¿Cómo se registra a un recién nacido? Algunos están sin documento y otros tienen 8 dígitos: ¿es el DNI del bebé, el de la madre o el número del CNV?'),
             h('li', {}, '¿Cómo se registra a un extranjero? El Excel solo tiene la columna DNI. ¿Se puede escribir el carné completo, con sus ceros?'),
-            h('li', {}, 'Leucocitos y plaquetas están escritos de dos formas: en miles (7,85) y completos (7850). ¿Cuál es la correcta?'),
             h('li', {}, 'Si un resultado se corrige después de anotarlo, ¿cómo se marca en el Excel?'))),
         h('div', { clase: 'panel' }, h('h2', {}, 'Celdas para revisar'),
           h('p', { clase: 'nota' }, 'El número es la fila. Si lleva letras delante, es la celda: N200 es la columna N, fila 200.'),
