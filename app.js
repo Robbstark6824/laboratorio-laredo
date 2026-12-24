@@ -1,4 +1,4 @@
-/* Laboratorio · Hospital de Laredo — consulta de resultados (solo lectura).
+/* Laboratorio · Hospital Distrital de Laredo — consulta de resultados (solo lectura).
    Los datos de pacientes viven solo en la memoria de la página: no se guardan
    en el equipo, y la sesión se borra al cerrar la pestaña. */
 (function () {
@@ -23,6 +23,7 @@
   }
   function mostrar() {
     vista.replaceChildren.apply(vista, [].slice.call(arguments).flat(3).filter(Boolean));
+    document.body.classList.toggle('en-portada', !!vista.querySelector('.portada'));
     window.scrollTo(0, 0);
   }
   function anunciar(t) { $('anuncio').textContent = t; }
@@ -104,33 +105,53 @@
   /* ---------- formularios ---------- */
   function formulario(campos, texto, accion, extra) {
     var err = h('p', { clase: 'error', role: 'alert' }), b = h('button', { clase: 'boton', type: 'submit' }, texto);
-    var f = h('form', { clase: 'panel', onsubmit: async function (ev) {
-      ev.preventDefault(); err.textContent = ''; b.disabled = true;
+    var f = h('form', { clase: 'acceso', onsubmit: async function (ev) {
+      ev.preventDefault(); err.textContent = ''; b.disabled = true; b.textContent = 'Un momento…';
       try { await accion(Object.fromEntries(new FormData(f))); }
       catch (e) { var m = fallo(e); if (m) err.textContent = m; }
-      b.disabled = false;
+      b.disabled = false; b.textContent = texto;
     } }, campos, err, b, extra);
     return f;
   }
-  function campo(texto, props) { return h('label', {}, texto, h('input', Object.assign({ required: true }, props))); }
+  function campo(texto, props) {
+    var id = 'c-' + props.name, i = h('input', Object.assign({ required: true, id: id }, props));
+    return h('div', { clase: 'campo' }, h('label', { for: id }, texto), props.type !== 'password' ? i : h('div', { clase: 'clave' }, i,
+      h('button', { type: 'button', 'aria-label': 'Mostrar la contraseña', onclick: function (ev) {
+        var ver = i.type === 'password'; i.type = ver ? 'text' : 'password';
+        ev.currentTarget.textContent = ver ? 'Ocultar' : 'Mostrar';
+        ev.currentTarget.setAttribute('aria-label', (ver ? 'Ocultar' : 'Mostrar') + ' la contraseña'); i.focus();
+      } }, 'Mostrar')));
+  }
 
+  function dibujo(id) { return $(id).content.cloneNode(true); }
+  function nombreHospital() { return h('span', { clase: 'hospital' }, h('span', { clase: 'verde' }, 'Hospital Distrital '), h('span', { clase: 'azul' }, 'de Laredo')); }
+
+  /** Portada: el edificio del hospital a un lado; el formulario al otro. */
+  function portada() {
+    var hojas = [].slice.call(arguments);
+    mostrar(h('div', { clase: 'portada' },
+      h('div', { clase: 'frente' }, dibujo('fachada'),
+        h('p', { clase: 'titular' }, dibujo('emblema'), nombreHospital())),
+      h('div', { clase: 'lado' }, hojas, h('p', { clase: 'nota resguardo' }, 'Uso exclusivo del personal autorizado. Cada consulta queda registrada con su nombre.'))));
+  }
   function entrar(aviso) {
     menu();
     if (!C.API || !C.SB_URL || !C.SB_KEY) {
-      return mostrar(h('div', { clase: 'panel angosto' }, h('h1', {}, 'Falta configurar'), h('p', {}, 'Complete app/config.js como indica LEEME.md.')));
+      return portada(h('div', { clase: 'acceso' }, h('h1', {}, 'Falta configurar'), h('p', {}, 'Complete app/config.js como indica LEEME.md.')));
     }
-    mostrar(h('div', { clase: 'angosto' }, formulario([
+    portada(formulario([
       h('h1', {}, 'Resultados de laboratorio'),
-      aviso && h('p', { clase: 'nota', role: 'status' }, aviso),
+      !aviso && h('p', { clase: 'nota' }, 'Ingrese con su correo y contraseña.'),
+      aviso && h('p', { clase: 'avisos', role: 'status' }, aviso),
       campo('Correo', { name: 'email', type: 'email', autocomplete: 'username' }),
       campo('Contraseña', { name: 'password', type: 'password', autocomplete: 'current-password' })
     ], 'Ingresar', async function (d) { guardar(await auth('token?grant_type=password', d)); await arrancar(); },
-    [h('button', { clase: 'enlace', type: 'button', onclick: crearCuenta }, 'Crear una cuenta'),
-      C.DEMO && h('button', { clase: 'boton claro', type: 'button', onclick: async function () { guardar(await auth('token?grant_type=password', { demo: true })); arrancar(); } }, 'Entrar a la demostración')])));
+    [C.DEMO && h('button', { clase: 'boton claro', type: 'button', onclick: async function () { guardar(await auth('token?grant_type=password', { demo: true })); arrancar(); } }, 'Entrar a la demostración'),
+      h('p', { clase: 'cambio' }, '¿Todavía no tiene cuenta? ', h('button', { clase: 'enlace', type: 'button', onclick: crearCuenta }, 'Crear una cuenta'))]));
   }
   function crearCuenta() {
-    mostrar(h('div', { clase: 'angosto' }, formulario([
-      h('h1', {}, 'Crear una cuenta'),
+    portada(formulario([
+      h('h1', {}, 'Cree su cuenta'),
       h('p', { clase: 'nota' }, 'Un administrador debe aprobarla antes de que pueda ver resultados.'),
       campo('Correo', { name: 'email', type: 'email', autocomplete: 'username' }),
       campo('Contraseña (10 caracteres o más)', { name: 'password', type: 'password', minlength: 10, autocomplete: 'new-password' })
@@ -138,20 +159,19 @@
       var s = await auth('signup', d);
       if (!s.access_token) return entrar('Le enviamos un correo para confirmar su cuenta. Después, ingrese aquí.');
       guardar(s); await arrancar();
-    }, h('button', { clase: 'enlace', type: 'button', onclick: function () { entrar(); } }, 'Ya tengo cuenta'))));
+    }, h('p', { clase: 'cambio' }, '¿Ya tiene cuenta? ', h('button', { clase: 'enlace', type: 'button', onclick: function () { entrar(); } }, 'Ingresar'))));
   }
   function pedirAcceso() {
-    mostrar(h('div', { clase: 'angosto' }, formulario([
-      h('h1', {}, 'Solicitar acceso'),
+    portada(formulario([
+      h('h1', {}, 'Solicite su acceso'),
       campo('Nombre y apellidos', { name: 'nombre', minlength: 5, maxlength: 120, autocomplete: 'name' }),
       campo('Servicio', { name: 'servicio', minlength: 2, maxlength: 60 }),
       campo('N.º de colegiatura (opcional)', { name: 'colegiatura', maxlength: 20, required: false })
     ], 'Enviar solicitud', async function (d) {
       if (!d.colegiatura) delete d.colegiatura;
       await base('POST', 'lab_usuarios', d); await arrancar();
-    })));
+    }));
   }
-
   async function arrancar() {
     if (!sesion) return entrar();
     vigilar(); mostrar(cargando('Comprobando su acceso…'));
@@ -161,27 +181,35 @@
     } catch (e) { return salir(e.tipo === 'sesion' ? e.message : 'No se pudo comprobar su acceso. Intente de nuevo.'); }
     menu();
     if (!yo) return pedirAcceso();
-    if (!yo.activo) return mostrar(h('div', { clase: 'panel angosto' }, h('h1', {}, 'Solicitud enviada'),
+    if (!yo.activo) return portada(h('div', { clase: 'acceso' }, h('h1', {}, 'Solicitud enviada'),
       h('p', {}, 'Un administrador del laboratorio debe aprobar su acceso.'),
       h('button', { clase: 'boton', onclick: arrancar }, 'Comprobar de nuevo')));
     buscador();
   }
   function menu() {
+    var ver = sesion && yo && yo.activo;
     $('menu').replaceChildren.apply($('menu'), sesion ? [
-      yo && yo.activo && yo.rol === 'admin' && [h('button', { onclick: revision }, 'Revisión'), h('button', { onclick: accesos }, 'Accesos')],
-      h('button', { onclick: function () { salir(); } }, 'Salir')
+      ver && h('button', { 'data-s': 'pacientes', onclick: function () { turno++; buscador(); } }, 'Pacientes'),
+      ver && yo.rol === 'admin' && [h('button', { 'data-s': 'revision', onclick: revision }, 'Revisión'), h('button', { 'data-s': 'accesos', onclick: accesos }, 'Accesos')],
+      ver && h('span', { clase: 'quien' }, h('b', {}, yo.nombre), h('small', {}, yo.servicio)),
+      h('button', { clase: 'salir', onclick: function () { salir(); } }, 'Salir')
     ].flat().filter(Boolean) : []);
   }
-
+  function seccion(s) {
+    [].forEach.call($('menu').querySelectorAll('[data-s]'), function (b) {
+      if (b.dataset.s === s) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+  }
   /* ---------- búsqueda ---------- */
   function buscador() {
+    seccion('pacientes');
     var zona = h('div', { clase: 'zona' }), entrada = h('input', { type: 'search', name: 'q', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', enterkeyhint: 'search', maxlength: 80 });
     entrada.value = ultima.q;
     var boton = h('button', { clase: 'boton', type: 'submit' }, 'Buscar');
-    var f = h('form', { clase: 'panel', role: 'search', onsubmit: async function (ev) {
+    var f = h('form', { clase: 'banda', role: 'search', onsubmit: async function (ev) {
       ev.preventDefault();
       var q = entrada.value.trim(), n = ++turno; if (!q) return entrada.focus();
-      boton.disabled = true; zona.replaceChildren(cargando('Buscando…')); anunciar('Buscando');
+      boton.disabled = true; entrada.blur(); zona.replaceChildren(cargando('Buscando…')); anunciar('Buscando');
       try {
         var r = await pedir({ accion: 'buscar', q: q });
         if (n !== turno) return;
@@ -192,9 +220,17 @@
       boton.disabled = false;
     } }, h('h1', {}, 'Buscar paciente'), h('div', { clase: 'buscador' },
       h('label', {}, 'Apellidos, DNI u otro documento, historia clínica o código', entrada), boton));
-    if (ultima.r) zona.append(resultados(ultima.r));
+    zona.append(ultima.r ? resultados(ultima.r) : ayuda());
     mostrar(f, zona);
     if (!ultima.r) entrada.focus();
+  }
+  function ayuda() {
+    var l = [['Apellidos y nombres', 'Uno o varios, en cualquier orden. No hacen falta tildes y basta el inicio de cada palabra.'],
+      ['Documento', 'DNI, carné de extranjería u otro número, completo.'],
+      ['Historia clínica', 'El número tal como figura en el registro.'],
+      ['Código de laboratorio', 'El número de la atención en el mes.']];
+    return h('section', { clase: 'ayuda' }, h('h2', {}, 'Con qué puede buscar'), h('dl', {}, l.map(function (x) { return h('div', {}, h('dt', {}, x[0]), h('dd', {}, x[1])); })),
+      h('p', { clase: 'nota' }, 'Los resultados se leen del registro del laboratorio, que se revisa cada 3 minutos.'));
   }
   function resultados(r) {
     anunciar(plural(r.total, 'paciente encontrado', 'pacientes encontrados'));
@@ -228,7 +264,7 @@
       if (m && n === turno) mostrar(h('div', { clase: 'panel' }, h('p', { clase: 'error', role: 'alert' }, m), h('button', { clase: 'boton', onclick: buscador }, 'Volver a la búsqueda')));
     }
   }
-  function verFicha(p, r) { mostrar(ficha(p, r)); vista.focus({ preventScroll: true }); anunciar('Resultados de ' + p.nombre); }
+  function verFicha(p, r) { seccion('pacientes'); mostrar(ficha(p, r)); vista.focus({ preventScroll: true }); anunciar('Resultados de ' + p.nombre); }
   function avisos(l) { return l && l.length > 0 && h('ul', { clase: 'avisos' }, l.map(function (a) { return h('li', {}, a); })); }
   function dato(t, v) { return v && h('span', {}, t + ' ', h('b', {}, v)); }
   function cuando(a) {
@@ -262,7 +298,7 @@
     var ahora = new Date().toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short', hour12: false });
     return [
       h('button', { clase: 'enlace no-imprimir', type: 'button', onclick: buscador }, 'Volver a la búsqueda'),
-      h('p', { clase: 'solo-impreso' }, 'Hospital Distrital de Laredo · Laboratorio · Reporte de consulta'),
+      h('p', { clase: 'solo-impreso membrete' }, dibujo('emblema'), h('span', {}, nombreHospital(), 'Laboratorio. Reporte de consulta')),
       h('header', { clase: 'paciente' }, h('h1', {}, p.nombre),
         h('p', { clase: 'datos' }, p.doc ? dato(p.doc.tipo, p.doc.numero) : h('b', {}, 'Sin documento de identidad'), dato('Edad', p.edad), dato('Historia clínica', p.hcl))),
       avisos((r.avisos || []).concat(p.avisos)),
@@ -302,7 +338,7 @@
         h('button', { clase: 'boton claro no-imprimir', type: 'button', 'aria-label': 'Imprimir solo esta atención, ' + cuando(a), onclick: function (ev) { imprimir(p, cuerpo, ev.currentTarget); } }, 'Imprimir')),
       avisos(a.avisos),
       a.grupos.length > 0 && h('div', { clase: 'grupos' }, a.grupos.map(function (g) {
-        return h('table', {}, h('caption', {}, g.nombre),
+        return h('table', {}, h('caption', {}, h('span', { clase: 'tapa t-' + g.nombre.slice(0, 4).toLowerCase() }), g.nombre),
           h('thead', { clase: 'oculto' }, h('tr', {}, h('th', { scope: 'col' }, 'Examen'), h('th', { scope: 'col' }, 'Resultado'))),
           h('tbody', {}, g.items.map(function (x) {
             return h('tr', {}, h('th', { scope: 'row' }, x.nombre),
@@ -327,7 +363,7 @@
 
   /* ---------- revisión del Excel (administrador) ---------- */
   async function revision() {
-    var n = ++turno; mostrar(cargando('Revisando el Excel…'));
+    var n = ++turno; seccion('revision'); mostrar(cargando('Revisando el Excel…'));
     try {
       var r = await pedir({ accion: 'revision' });
       if (n !== turno) return;
@@ -356,7 +392,7 @@
 
   /* ---------- accesos (administrador) ---------- */
   async function accesos() {
-    var n = ++turno; mostrar(cargando('Cargando accesos…'));
+    var n = ++turno; seccion('accesos'); mostrar(cargando('Cargando accesos…'));
     try {
       var l = await Promise.all([
         base('GET', 'lab_usuarios?select=id,nombre,servicio,correo,colegiatura,rol,activo&order=activo,nombre'),
