@@ -3,6 +3,7 @@
    en el equipo, y la sesión se borra al cerrar la pestaña. */
 (function () {
   'use strict';
+  if (window.top !== window.self) return;      // nadie puede mostrarla dentro de otra página
   var C = window.CONFIG, $ = function (id) { return document.getElementById(id); };
   var vista = $('vista'), LLAVE = 'lab.sesion', INACTIVIDAD = 15 * 60000;
   var sesion = JSON.parse(sessionStorage.getItem(LLAVE) || 'null');
@@ -28,7 +29,9 @@
   function cargando(t) { return h('p', { clase: 'cargando' }, t); }
   function fecha(iso) { return iso ? iso.split('-').reverse().join('/') : 'Sin fecha'; }
   function hora(iso) { return new Date(iso).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', hour12: false }); }
-  function plural(n, uno, varios) { return n + ' ' + (n === 1 ? uno : varios); }
+  function plural(n, uno, varios) { return miles(n) + ' ' + (n === 1 ? uno : varios); }
+  function miles(n) { return String(n).replace(/\B(?=(\d{3})+$)/g, ' '); }
+  function dia(iso) { var d = new Date(iso + 'T12:00').toLocaleDateString('es-PE', { weekday: 'long' }); return d.charAt(0).toUpperCase() + d.slice(1) + ' ' + fecha(iso); }
   function mes(m) {
     return /^\d{4}-\d\d$/.test(m) ? new Date(m + '-15T12:00').toLocaleDateString('es-PE', { month: 'long', year: 'numeric' }) : m;
   }
@@ -165,9 +168,9 @@
   }
   function menu() {
     $('menu').replaceChildren.apply($('menu'), sesion ? [
-      yo && yo.activo && yo.rol === 'admin' && h('button', { onclick: accesos }, 'Accesos'),
+      yo && yo.activo && yo.rol === 'admin' && [h('button', { onclick: revision }, 'Revisión'), h('button', { onclick: accesos }, 'Accesos')],
       h('button', { onclick: function () { salir(); } }, 'Salir')
-    ].filter(Boolean) : []);
+    ].flat().filter(Boolean) : []);
   }
 
   /* ---------- búsqueda ---------- */
@@ -182,11 +185,13 @@
       try {
         var r = await pedir({ accion: 'buscar', q: q });
         if (n !== turno) return;
-        ultima = { q: q, r: r }; zona.replaceChildren(resultados(r));
+        ultima = { q: q, r: r };
+        if (r.paciente) return verFicha(r.paciente, r);
+        zona.replaceChildren(resultados(r));
       } catch (e) { var m = fallo(e); if (m && n === turno) zona.replaceChildren(h('p', { clase: 'error', role: 'alert' }, m)); }
       boton.disabled = false;
     } }, h('h1', {}, 'Buscar paciente'), h('div', { clase: 'buscador' },
-      h('label', {}, 'DNI, apellidos, historia clínica o código', entrada), boton));
+      h('label', {}, 'Apellidos, DNI u otro documento, historia clínica o código', entrada), boton));
     if (ultima.r) zona.append(resultados(ultima.r));
     mostrar(f, zona);
     if (!ultima.r) entrada.focus();
@@ -194,85 +199,122 @@
   function resultados(r) {
     anunciar(plural(r.total, 'paciente encontrado', 'pacientes encontrados'));
     var pie = h('p', { clase: 'nota' }, 'Registro de ' + r.meses.map(mes).join(', ') + ', leído a las ' + hora(r.leido) + '.');
-    if (!r.total) return h('div', { clase: 'panel' }, h('p', {}, 'No hay pacientes con ese dato. Pruebe con el DNI o con un solo apellido.'), pie);
-    return h('div', { clase: 'panel' },
+    if (!r.total) return h('div', { clase: 'panel' }, avisos(r.avisos), h('p', {}, 'No hay pacientes con ese dato. Pruebe con un solo apellido: el documento puede faltar o estar mal escrito en el registro.'), pie);
+    return h('div', { clase: 'panel' }, avisos(r.avisos),
       h('h2', {}, plural(r.total, 'paciente', 'pacientes')),
       r.total > r.pacientes.length && h('p', { clase: 'nota' }, 'Se muestran los ' + r.pacientes.length + ' más recientes. Escriba más datos para precisar.'),
-      h('ul', { clase: 'lista' }, r.pacientes.map(function (p) {
-        return h('li', {}, h('button', { clase: 'fila', onclick: function () { abrir(p.id); } },
-          h('strong', {}, p.nombre), h('span', { clase: 'der' }, fecha(p.fecha)),
-          h('span', {}, [p.dni ? 'DNI ' + p.dni : 'Sin DNI válido', p.edad && 'Edad ' + p.edad, p.servicio].filter(Boolean).join(' · ')),
-          h('span', { clase: 'der' }, plural(p.atenciones, 'atención', 'atenciones'))));
-      })), pie);
+      listaPacientes(r.pacientes), pie);
   }
+  function listaPacientes(l) {
+    return h('ul', { clase: 'lista' }, l.map(function (p) {
+      return h('li', {}, h('button', { clase: 'fila', type: 'button', onclick: function () { abrir(p.id); } },
+        h('strong', {}, p.nombre), h('span', { clase: 'der' }, p.fecha ? fecha(p.fecha) : 'Sin fecha'),
+        h('span', {}, [p.doc || 'Sin documento', p.edad && 'Edad ' + p.edad, p.motivo && 'Coincide: ' + p.motivo].filter(Boolean).join(' · ')),
+        h('span', { clase: 'der' }, plural(p.atenciones, 'atención', 'atenciones')),
+        h('span', { clase: 'tags' }, p.areas.map(tag))));
+    }));
+  }
+  /** Servicio: siempre con su nombre; el color solo ayuda a ubicarlo rápido. */
+  function tag(area) { return h('span', { clase: 'tag a-' + area.slice(0, 4).toLowerCase() }, area === 'Otros' ? 'Servicio sin ubicar' : area); }
 
   /* ---------- paciente ---------- */
   async function abrir(id) {
     var n = ++turno; mostrar(cargando('Abriendo resultados…'));
     try {
       var r = await pedir({ accion: 'paciente', id: id });
-      if (n === turno) { mostrar(ficha(r.paciente, r.leido)); vista.focus(); anunciar('Resultados de ' + r.paciente.nombre); }
+      if (n === turno) verFicha(r.paciente, r);
     } catch (e) {
       var m = fallo(e);
       if (m && n === turno) mostrar(h('div', { clase: 'panel' }, h('p', { clase: 'error', role: 'alert' }, m), h('button', { clase: 'boton', onclick: buscador }, 'Volver a la búsqueda')));
     }
   }
-  function avisos(l) { return l.length > 0 && h('ul', { clase: 'avisos' }, l.map(function (a) { return h('li', {}, a); })); }
+  function verFicha(p, r) { mostrar(ficha(p, r)); vista.focus({ preventScroll: true }); anunciar('Resultados de ' + p.nombre); }
+  function avisos(l) { return l && l.length > 0 && h('ul', { clase: 'avisos' }, l.map(function (a) { return h('li', {}, a); })); }
   function dato(t, v) { return v && h('span', {}, t + ' ', h('b', {}, v)); }
+  function cuando(a) {
+    if (a.fecha) return dia(a.fecha);
+    var c = a.cerca || [];
+    return c[0] && c[1] ? 'Sin fecha exacta, entre el ' + fecha(c[0]) + ' y el ' + fecha(c[1]) : 'Sin fecha, registro de ' + mes(a.mes);
+  }
+  function llano(s) { return s.normalize('NFD').replace(/[^a-z]/gi, '').toLowerCase(); }
+  function examenes(a) { return a.grupos.reduce(function (n, g) { return n + g.items.length; }, 0); }
 
-  function ficha(p, leido) {
+  /** Una sola lista, de lo más reciente a lo más antiguo, separada por día. Los
+   *  botones dejan ver un solo servicio sin perder el orden. */
+  var ORDEN = ['Emergencia', 'Hospitalización', 'Consultorio externo', 'Obstetricia', 'Particular', 'Exonerado', 'Otros'];
+  function ficha(p, r) {
+    var at = p.atenciones, dias = [], tarjetas = at.map(function (a) { return atencion(p, a); });
+    at.forEach(function (a, i) {
+      var t = cuando(a), d = dias[dias.length - 1];
+      if (!d || d.t !== t) dias.push(d = { t: t, l: [] });
+      d.l.push(i);
+    });
+    var bloques = dias.map(function (d) { return h('section', { clase: 'dia' }, h('h2', {}, d.t), d.l.map(function (i) { return tarjetas[i]; })); });
+    var filas = at.map(function (a, i) {
+      return h('li', {}, h('button', { type: 'button', onclick: function () { tarjetas[i].scrollIntoView(); tarjetas[i].focus({ preventScroll: true }); } },
+        h('b', {}, a.fecha ? fecha(a.fecha) : 'Sin fecha'), h('span', {}, a.hora), a.areas.map(tag),
+        h('small', {}, examenes(a) ? plural(examenes(a), 'resultado', 'resultados') : 'Sin resultados')));
+    });
+    function filtrar(x) {
+      at.forEach(function (a, i) { tarjetas[i].hidden = filas[i].hidden = !!x && a.areas.indexOf(x) < 0; });
+      dias.forEach(function (d, k) { bloques[k].hidden = d.l.every(function (i) { return tarjetas[i].hidden; }); });
+    }
     var ahora = new Date().toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short', hour12: false });
     return [
-      h('button', { clase: 'enlace no-imprimir', onclick: buscador }, 'Volver a la búsqueda'),
-      h('div', { clase: 'panel' },
-        h('p', { clase: 'solo-impreso' }, 'Hospital Distrital de Laredo · Laboratorio · Reporte de consulta'),
-        h('div', { clase: 'ficha' },
-          h('div', {}, h('h1', {}, p.nombre),
-            h('p', { clase: 'datos' }, dato('DNI', p.dni || 'sin dato válido'), dato('Edad', p.edad), dato('Historia clínica', p.hcl))),
-          p.atenciones.length > 1 && h('button', { clase: 'boton claro no-imprimir', onclick: function (ev) { imprimir(p, null, ev.target); } }, 'Imprimir todo o guardar PDF')),
-        avisos(p.avisos)),
-      p.atenciones.map(function (a, i) { return atencion(p, a, i); }),
-      h('div', { clase: 'nota' },
-        h('p', {}, 'Copia del registro del laboratorio, leído a las ' + hora(leido) + '. El registro no incluye unidades ni valores de referencia. No reemplaza al informe firmado.'),
+      h('button', { clase: 'enlace no-imprimir', type: 'button', onclick: buscador }, 'Volver a la búsqueda'),
+      h('p', { clase: 'solo-impreso' }, 'Hospital Distrital de Laredo · Laboratorio · Reporte de consulta'),
+      h('header', { clase: 'paciente' }, h('h1', {}, p.nombre),
+        h('p', { clase: 'datos' }, p.doc ? dato(p.doc.tipo, p.doc.numero) : h('b', {}, 'Sin documento de identidad'), dato('Edad', p.edad), dato('Historia clínica', p.hcl))),
+      avisos((r.avisos || []).concat(p.avisos)),
+      p.otros.length > 0 && h('section', { clase: 'panel otros no-imprimir' }, h('h2', {}, 'Podría tener más resultados aquí'),
+        h('p', { clase: 'nota' }, 'Estos registros se parecen, pero no se puede asegurar que sean de la misma persona.'), listaPacientes(p.otros)),
+      h('div', { clase: 'historia' + (at.length > 1 ? ' con-indice' : '') },
+        at.length > 1 && h('details', { clase: 'indice no-imprimir', open: matchMedia('(min-width: 62rem)').matches },
+          h('summary', {}, plural(at.length, 'atención', 'atenciones')), h('ul', {}, filas)),
+        h('div', { clase: 'dias' }, porServicio(p, filtrar), bloques)),
+      h('div', { clase: 'nota pie' },
+        h('p', {}, 'Copia del registro del laboratorio, leído a las ' + hora(r.leido) + '. El registro no incluye unidades ni valores de referencia. No reemplaza al informe firmado.'),
         h('p', {}, 'Los resultados de VIH nunca se muestran aquí. Solicítelos directamente al laboratorio.'),
         h('p', { clase: 'solo-impreso' }, 'Emitido por ' + yo.nombre + ' (' + yo.servicio + ') el ' + ahora + '.'))
     ];
   }
-  function atencion(p, a, i) {
-    var cuerpo = h('section', { clase: 'panel atencion' },
-      h('div', { clase: 'ficha' },
-        h('div', {}, h('h2', {}, a.fecha ? fecha(a.fecha) : 'Sin fecha, registro de ' + mes(a.mes)),
-          h('p', { clase: 'datos' }, dato('Código', a.codigo), dato('Servicio', a.servicio), dato('Hora', a.hora), dato('Semanas de gestación', a.eg))),
-        h('button', { clase: 'boton claro no-imprimir', onclick: function (ev) { imprimir(p, cuerpo, ev.target); } }, 'Imprimir o guardar PDF')),
+  function porServicio(p, filtrar) {
+    var cuantas = function (x) { return p.atenciones.filter(function (a) { return !x || a.areas.indexOf(x) >= 0; }).length; };
+    var hay = ORDEN.filter(cuantas), nota = h('p', { clase: 'nota', role: 'status' });
+    var botones = hay.length > 1 ? [''].concat(hay).map(function (x) {
+      return h('button', { clase: 'opcion', type: 'button', 'aria-pressed': String(!x), onclick: function (ev) {
+        botones.forEach(function (b) { b.setAttribute('aria-pressed', String(b === ev.currentTarget)); });
+        filtrar(x);
+        nota.textContent = x ? 'Solo ' + (x === 'Otros' ? 'servicio sin ubicar' : x) + ': ' + cuantas(x) + ' de ' + plural(p.atenciones.length, 'atención', 'atenciones') + ' del paciente.' : '';
+      } }, (x === 'Otros' ? 'Sin ubicar' : x || 'Todos') + ' (' + cuantas(x) + ')');
+    }) : [];
+    if (p.atenciones.length < 2) return null;
+    return h('div', { clase: 'servicios' },
+      h('div', { clase: 'opciones no-imprimir' }, botones.length > 0 && h('div', { clase: 'opciones', role: 'group', 'aria-label': 'Ver por servicio' }, botones),
+        h('button', { clase: 'boton claro', type: 'button', onclick: function (ev) { imprimir(p, null, ev.currentTarget); } }, 'Imprimir lo mostrado')), nota);
+  }
+
+  function atencion(p, a) {
+    var cuerpo = h('article', { clase: 'panel atencion', tabindex: '-1' },
+      h('div', { clase: 'cabeza' },
+        h('h3', {}, a.areas.map(tag), h('span', { clase: a.hora ? 'hora' : 'sin-hora' }, a.hora || 'Hora no anotada')),
+        h('p', { clase: 'datos' }, dato('Código', a.codigo), a.areas.map(llano).indexOf(llano(a.servicio)) < 0 && dato('Servicio', a.servicio), dato('Semanas de gestación', a.eg)),
+        h('button', { clase: 'boton claro no-imprimir', type: 'button', 'aria-label': 'Imprimir solo esta atención, ' + cuando(a), onclick: function (ev) { imprimir(p, cuerpo, ev.currentTarget); } }, 'Imprimir')),
       avisos(a.avisos),
-      a.grupos.map(function (g) {
-        var filas = g.items.map(function (x) {
-          var ant = anterior(p, i, x.clave), leve = /^Parece escrito/.test(x.aviso);
-          return { x: x, ant: ant, leve: leve };
-        }), hayAnt = filas.some(function (f) { return f.ant; });
+      a.grupos.length > 0 && h('div', { clase: 'grupos' }, a.grupos.map(function (g) {
         return h('table', {}, h('caption', {}, g.nombre),
-          h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Examen'), h('th', { scope: 'col' }, 'Resultado'), hayAnt && h('th', { scope: 'col' }, 'Anterior'))),
-          h('tbody', {}, filas.map(function (f) {
-            return h('tr', {}, h('th', { scope: 'row' }, f.x.nombre),
-              h('td', { clase: 'v' }, f.x.valor, f.x.aviso && h('small', { clase: f.leve ? '' : 'ojo' }, f.x.aviso)),
-              hayAnt && h('td', { clase: 'ant' }, f.ant && f.ant.valor, f.ant && h('small', {}, f.ant.fecha), f.ant && f.ant.aviso && h('small', { clase: /^Parece escrito/.test(f.ant.aviso) ? '' : 'ojo' }, f.ant.aviso)));
+          h('thead', { clase: 'oculto' }, h('tr', {}, h('th', { scope: 'col' }, 'Examen'), h('th', { scope: 'col' }, 'Resultado'))),
+          h('tbody', {}, g.items.map(function (x) {
+            return h('tr', {}, h('th', { scope: 'row' }, x.nombre),
+              h('td', {}, x.valor, x.aviso && h('small', { clase: /^Parece [a-z ]+$/.test(x.aviso) ? '' : 'ojo' }, x.aviso)));
           })));
-      }),
+      })),
       !a.grupos.length && h('p', {}, 'Todavía no hay resultados en el registro para esta atención.'),
       a.obs.length > 0 && h('p', {}, 'Observación: ' + a.obs.join(' · ')),
-      a.faltan.length > 0 && h('div', { clase: 'faltan' }, h('h3', {}, 'Pedidos sin resultado en el registro'), h('p', { clase: 'nota' }, a.faltan.join(', '))));
+      a.faltan.length > 0 && h('div', { clase: 'faltan' }, h('h4', {}, 'Pedidos sin resultado en el registro'), h('p', {}, a.faltan.join(' · '))));
     return cuerpo;
   }
-  /** Mismo examen en la atención anterior más cercana (la lista va de reciente a antigua). */
-  function anterior(p, i, clave) {
-    for (var j = i + 1; j < p.atenciones.length; j++) {
-      var gs = p.atenciones[j].grupos;
-      for (var g = 0; g < gs.length; g++) for (var k = 0; k < gs[g].items.length; k++) {
-        if (gs[g].items[k].clave === clave) return { valor: gs[g].items[k].valor, aviso: gs[g].items[k].aviso, fecha: fecha(p.atenciones[j].fecha) };
-      }
-    }
-    return null;
-  }
+
   async function imprimir(p, una, boton) {
     boton.disabled = true;
     try {
@@ -281,6 +323,35 @@
       window.print();
     } catch (e) { var m = fallo(e); if (m) boton.after(h('p', { clase: 'error', role: 'alert' }, m)); }
     boton.disabled = false;
+  }
+
+  /* ---------- revisión del Excel (administrador) ---------- */
+  async function revision() {
+    var n = ++turno; mostrar(cargando('Revisando el Excel…'));
+    try {
+      var r = await pedir({ accion: 'revision' });
+      if (n !== turno) return;
+      mostrar(h('button', { clase: 'enlace no-imprimir', type: 'button', onclick: buscador }, 'Volver a la búsqueda'),
+        h('div', { clase: 'panel' },
+          h('div', { clase: 'cabeza' }, h('h1', {}, 'Revisión del Excel del laboratorio'), h('button', { clase: 'boton claro no-imprimir', type: 'button', onclick: function () { window.print(); } }, 'Imprimir')),
+          h('p', {}, 'Registro de ' + mes(r.mes) + ', leído a las ' + hora(r.leido) + ': ' + plural(r.atenciones, 'atención', 'atenciones') + ', ' + plural(r.pacientes, 'paciente', 'pacientes') + ' y ' + plural(r.resultados, 'resultado', 'resultados') + '. Cada resultado está en la ficha de un paciente.'),
+          h('p', { clase: 'nota' }, 'Esta lista no incluye nombres, documentos ni resultados de pacientes.'), avisos(r.avisos)),
+        h('div', { clase: 'panel' }, h('h2', {}, 'Para preguntar en el laboratorio'),
+          h('ol', { clase: 'preguntas' },
+            r.examenes.length > 0 && h('li', {}, '¿Dónde se anota el resultado de estos exámenes? Se piden, pero en el Excel casi nunca aparece.',
+              h('table', { clase: 'cuenta' }, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Examen'), h('th', { scope: 'col' }, 'Pedidos'), h('th', { scope: 'col' }, 'Sin resultado'))),
+                h('tbody', {}, r.examenes.map(function (e) { return h('tr', {}, h('th', { scope: 'row' }, e.examen), h('td', {}, miles(e.pedidos)), h('td', {}, miles(e.sin))); })))),
+            h('li', {}, '¿Cómo se registra a un recién nacido? Algunos están sin documento y otros tienen 8 dígitos: ¿es el DNI del bebé, el de la madre o el número del CNV?'),
+            h('li', {}, '¿Cómo se registra a un extranjero? El Excel solo tiene la columna DNI. ¿Se puede escribir el carné completo, con sus ceros?'),
+            h('li', {}, 'Leucocitos y plaquetas están escritos de dos formas: en miles (7,85) y completos (7850). ¿Cuál es la correcta?'),
+            h('li', {}, 'Si un resultado se corrige después de anotarlo, ¿cómo se marca en el Excel?'))),
+        h('div', { clase: 'panel' }, h('h2', {}, 'Celdas para revisar'),
+          h('p', { clase: 'nota' }, 'El número es la fila. Si lleva letras delante, es la celda: N200 es la columna N, fila 200.'),
+          r.temas.map(function (x) {
+            return h('section', { clase: 'tema' }, h('h3', {}, x.titulo + ' (' + miles(x.n) + ')'), h('p', {}, x.texto),
+              x.lugares.map(function (l) { return h('p', { clase: 'lugares' }, h('b', {}, l.hoja + ': '), l.lista.join(', ')); }));
+          })));
+    } catch (e) { var m = fallo(e); if (m) mostrar(h('div', { clase: 'panel' }, h('p', { clase: 'error', role: 'alert' }, m), h('button', { clase: 'boton', onclick: buscador }, 'Volver a la búsqueda'))); }
   }
 
   /* ---------- accesos (administrador) ---------- */
