@@ -5,9 +5,10 @@
   'use strict';
   if (window.top !== window.self) return;      // nadie puede mostrarla dentro de otra página
   var C = window.CONFIG, $ = function (id) { return document.getElementById(id); };
-  var vista = $('vista'), LLAVE = 'lab.sesion', INACTIVIDAD = 15 * 60000;
+  var vista = $('vista'), LLAVE = 'lab.sesion', TOQUE = 'lab.toque', INACTIVIDAD = 15 * 60000;
   var sesion = JSON.parse(sessionStorage.getItem(LLAVE) || 'null');
   var yo = null, ultima = { q: '', r: null }, reloj = 0, turno = 0;
+  var toque = Number(sessionStorage.getItem(TOQUE)) || Date.now(), abierta = Date.now();
 
   /* ---------- utilidades ---------- */
   function h(etiqueta, props) {
@@ -40,7 +41,7 @@
   /* ---------- sesión ---------- */
   function guardar(s) {
     sesion = s && { a: s.access_token, r: s.refresh_token, v: Date.now() + (s.expires_in || 3600) * 1000 };
-    if (sesion) sessionStorage.setItem(LLAVE, JSON.stringify(sesion)); else sessionStorage.removeItem(LLAVE);
+    if (sesion) sessionStorage.setItem(LLAVE, JSON.stringify(sesion)); else { sessionStorage.removeItem(LLAVE); sessionStorage.removeItem(TOQUE); }
   }
   function salir(motivo) {
     if (sesion) fetch(C.SB_URL + '/auth/v1/logout', { method: 'POST', headers: cab(sesion.a) }).catch(function () {});
@@ -52,8 +53,12 @@
     if (jwt) c.Authorization = 'Bearer ' + jwt;
     return c;
   }
+  async function red(url, opciones) {
+    try { return await fetch(url, opciones); }
+    catch (x) { var e = new Error('No hay conexión. Revise su internet e intente de nuevo.'); e.tipo = 'red'; throw e; }
+  }
   async function auth(ruta, cuerpo) {
-    var r = await fetch(C.SB_URL + '/auth/v1/' + ruta, { method: 'POST', headers: cab(), body: JSON.stringify(cuerpo) });
+    var r = await red(C.SB_URL + '/auth/v1/' + ruta, { method: 'POST', headers: cab(), body: JSON.stringify(cuerpo) });
     var d = await r.json().catch(function () { return {}; });
     if (!r.ok) {
       var cod = d.error_code || '';
@@ -69,7 +74,7 @@
   async function jwt() {
     if (!sesion) throw vencida();
     if (sesion.v - Date.now() < 60000) {
-      try { guardar(await auth('token?grant_type=refresh_token', { refresh_token: sesion.r })); } catch (e) { throw vencida(); }
+      try { guardar(await auth('token?grant_type=refresh_token', { refresh_token: sesion.r })); } catch (e) { throw e.tipo === 'red' ? e : vencida(); }
     }
     return sesion.a;
   }
@@ -78,7 +83,7 @@
   async function base(metodo, ruta, cuerpo) {
     var c = cab(await jwt()); c.Prefer = 'return=representation';
     if (metodo === 'POST') c.Prefer = 'return=minimal';
-    var r = await fetch(C.SB_URL + '/rest/v1/' + ruta, { method: metodo, headers: c, body: cuerpo && JSON.stringify(cuerpo) });
+    var r = await red(C.SB_URL + '/rest/v1/' + ruta, { method: metodo, headers: c, body: cuerpo && JSON.stringify(cuerpo) });
     if (r.status === 401) throw vencida();
     if (!r.ok) throw new Error('No se pudo completar la acción. Intente de nuevo.');
     return r.status === 201 || r.status === 204 ? null : r.json();
@@ -97,9 +102,45 @@
   function fallo(e) { if (e.tipo === 'sesion') salir(e.message); else if (e.tipo === 'acceso') arrancar(); else return e.message; }
 
   ['pointerdown', 'keydown'].forEach(function (t) { document.addEventListener(t, vigilar, { passive: true }); });
+  /** Devuelve true si cerró la sesión. Compara la hora, además del reloj: en un celular
+   *  el reloj se detiene mientras la aplicación está en segundo plano. */
   function vigilar() {
     clearTimeout(reloj);
-    if (sesion) reloj = setTimeout(function () { salir('La sesión se cerró por 15 minutos sin uso.'); }, INACTIVIDAD);
+    if (sesion && Date.now() - toque >= INACTIVIDAD) { porInactividad(); return true; }
+    toque = Date.now();
+    if (sesion) { sessionStorage.setItem(TOQUE, toque); reloj = setTimeout(porInactividad, INACTIVIDAD); }
+  }
+  function porInactividad() { if (sesion) salir('La sesión se cerró por 15 minutos sin uso.'); }
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) return;
+    if (sesion) { if (Date.now() - toque >= INACTIVIDAD) porInactividad(); }
+    // Instalada, puede quedar abierta días: al volver a la portada, toma la última versión.
+    else if (Date.now() - abierta > 3600000 && ![].some.call(document.querySelectorAll('input'), function (i) { return i.value; })) location.reload();
+  });
+
+  /** El botón Atrás del celular vuelve a la búsqueda en vez de cerrar la aplicación. */
+  function dentro() { if (!history.state) history.pushState({ dentro: true }, ''); }
+  window.addEventListener('popstate', function () { if (sesion && yo && yo.activo) { turno++; buscador(); } });
+
+  /* ---------- instalar en el equipo ---------- */
+  var oferta = null, APPLE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  function instalada() { return navigator.standalone === true || matchMedia('(display-mode: standalone)').matches; }
+  window.addEventListener('beforeinstallprompt', function (ev) { ev.preventDefault(); oferta = ev; });
+  async function instalar() {
+    if (oferta) {
+      var o = oferta; oferta = null; o.prompt();
+      if ((await o.userChoice).outcome === 'accepted') entrar('Se está instalando. Después, ábrala desde su ícono: «Lab. Laredo».');
+      return;
+    }
+    var este = APPLE ? 0 : /Android/.test(navigator.userAgent) ? 1 : 2;
+    portada(h('div', { clase: 'acceso' }, h('h1', {}, 'Instale la aplicación'),
+      h('p', { clase: 'nota' }, 'Queda con su ícono, como cualquier otra. No guarda datos de pacientes en el equipo.'),
+      h('div', { clase: 'guia' }, [
+        ['iPhone o iPad', ['Abra esta página en Safari.', 'Toque Compartir: el cuadrado con una flecha hacia arriba. Si no lo ve, está dentro del botón de los tres puntos.', 'Elija «Agregar a Inicio» y toque «Agregar».']],
+        ['Android', ['Abra esta página en Chrome.', 'Toque los tres puntos de arriba a la derecha.', 'Elija «Agregar a la pantalla principal» y toque «Instalar».']],
+        ['Computadora', ['Abra esta página en Chrome o Edge.', 'En la barra de la dirección, a la derecha, haga clic en el ícono de instalar.', 'Haga clic en «Instalar». En una Mac con Safari: menú Archivo, «Agregar al Dock».']]
+      ].map(function (x, i) { return h('details', { open: i === este }, h('summary', {}, x[0]), h('ol', {}, x[1].map(function (y) { return h('li', {}, y); }))); })),
+      h('button', { clase: 'boton claro', type: 'button', onclick: function () { entrar(); } }, 'Volver al ingreso')));
   }
 
   /* ---------- formularios ---------- */
@@ -147,7 +188,8 @@
       campo('Contraseña', { name: 'password', type: 'password', autocomplete: 'current-password' })
     ], 'Ingresar', async function (d) { guardar(await auth('token?grant_type=password', d)); await arrancar(); },
     [C.DEMO && h('button', { clase: 'boton claro', type: 'button', onclick: async function () { guardar(await auth('token?grant_type=password', { demo: true })); arrancar(); } }, 'Entrar a la demostración'),
-      h('p', { clase: 'cambio' }, '¿Todavía no tiene cuenta? ', h('button', { clase: 'enlace', type: 'button', onclick: crearCuenta }, 'Crear una cuenta'))]));
+      h('p', { clase: 'cambio' }, '¿Todavía no tiene cuenta? ', h('button', { clase: 'enlace', type: 'button', onclick: crearCuenta }, 'Crear una cuenta')),
+      !instalada() && h('button', { clase: 'enlace instalar', type: 'button', onclick: instalar }, 'Instalar en este equipo')]));
   }
   function crearCuenta() {
     portada(formulario([
@@ -174,11 +216,12 @@
   }
   async function arrancar() {
     if (!sesion) return entrar();
-    vigilar(); mostrar(cargando('Comprobando su acceso…'));
+    if (vigilar()) return;
+    mostrar(cargando('Comprobando su acceso…'));
     try {
       var id = JSON.parse(atob(sesion.a.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub;
       yo = (await base('GET', 'lab_usuarios?select=id,nombre,servicio,rol,activo&id=eq.' + id))[0] || null;
-    } catch (e) { return salir(e.tipo === 'sesion' ? e.message : 'No se pudo comprobar su acceso. Intente de nuevo.'); }
+    } catch (e) { return salir(e.tipo ? e.message : 'No se pudo comprobar su acceso. Intente de nuevo.'); }
     menu();
     if (!yo) return pedirAcceso();
     if (!yo.activo) return portada(h('div', { clase: 'acceso' }, h('h1', {}, 'Solicitud enviada'),
@@ -255,7 +298,7 @@
 
   /* ---------- paciente ---------- */
   async function abrir(id) {
-    var n = ++turno; mostrar(cargando('Abriendo resultados…'));
+    var n = ++turno; dentro(); mostrar(cargando('Abriendo resultados…'));
     try {
       var r = await pedir({ accion: 'paciente', id: id });
       if (n === turno) verFicha(r.paciente, r);
@@ -264,7 +307,7 @@
       if (m && n === turno) mostrar(h('div', { clase: 'panel' }, h('p', { clase: 'error', role: 'alert' }, m), h('button', { clase: 'boton', onclick: buscador }, 'Volver a la búsqueda')));
     }
   }
-  function verFicha(p, r) { seccion('pacientes'); mostrar(ficha(p, r)); vista.focus({ preventScroll: true }); anunciar('Resultados de ' + p.nombre); }
+  function verFicha(p, r) { dentro(); seccion('pacientes'); mostrar(ficha(p, r)); vista.focus({ preventScroll: true }); anunciar('Resultados de ' + p.nombre); }
   function avisos(l) { return l && l.length > 0 && h('ul', { clase: 'avisos' }, l.map(function (a) { return h('li', {}, a); })); }
   function dato(t, v) { return v && h('span', {}, t + ' ', h('b', {}, v)); }
   function cuando(a) {
@@ -365,6 +408,7 @@
       await pedir({ accion: 'informe', id: p.id });
       document.querySelectorAll('.atencion').forEach(function (x) { x.classList.toggle('no-elegida', !!una && x !== una); });
       window.print();
+      if (APPLE && instalada() && !boton.parentNode.querySelector('.sin-impresora')) boton.after(h('p', { clase: 'nota no-imprimir sin-impresora' }, 'Si no se abre la impresión, entre a la página desde Safari e imprima ahí.'));
     } catch (e) { var m = fallo(e); if (m) boton.after(h('p', { clase: 'error', role: 'alert' }, m)); }
     boton.disabled = false;
   }
@@ -381,7 +425,7 @@
     ['Gram sin centrifugar', [['NG', 'No se observan gérmenes'], ['NEG', '¿Lo mismo que NG?'], ['BGN', 'Bacilos gramnegativos'], ['CGP', 'Cocos grampositivos'], ['ESC o E, antes o después', 'Escasos'], ['RC o R', 'Regular cantidad']]]
   ];
   async function revision() {
-    var n = ++turno; seccion('revision'); mostrar(cargando('Revisando el Excel…'));
+    var n = ++turno; dentro(); seccion('revision'); mostrar(cargando('Revisando el Excel…'));
     try {
       var r = await pedir({ accion: 'revision' });
       if (n !== turno) return;
@@ -413,7 +457,7 @@
 
   /* ---------- accesos (administrador) ---------- */
   async function accesos() {
-    var n = ++turno; seccion('accesos'); mostrar(cargando('Cargando accesos…'));
+    var n = ++turno; dentro(); seccion('accesos'); mostrar(cargando('Cargando accesos…'));
     try {
       var l = await Promise.all([
         base('GET', 'lab_usuarios?select=id,nombre,servicio,correo,colegiatura,rol,activo&order=activo,nombre'),
@@ -444,5 +488,6 @@
 
   $('inicio').addEventListener('click', function (ev) { ev.preventDefault(); if (yo && yo.activo) { ultima = { q: '', r: null }; turno++; buscador(); } });
   $('demo').hidden = !C.DEMO;
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
   arrancar();
 })();
