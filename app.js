@@ -330,6 +330,14 @@
         h('button', { clase: 'boton claro', type: 'button', onclick: function (ev) { imprimir(p, null, ev.currentTarget); } }, 'Imprimir lo mostrado')), nota);
   }
 
+  /** La orina se anota en una sola celda, con barras: AMA/LT/6/1025. Se separa para
+   *  leerla mejor, sin cambiar ni una letra: el significado lo tiene que dar el laboratorio. */
+  function partes(x) {
+    if (!/^(examenfisicoquimico|sedimentourinario|gramsc)$/.test(x.clave) || x.valor.indexOf('/') < 0) return x.valor;
+    var l = x.valor.split('/');
+    return l.map(function (t, i) { return [h('span', { clase: 'parte' }, t.trim(), i < l.length - 1 && h('i', {}, ' /')), ' ']; });
+  }
+
   function atencion(p, a) {
     var cuerpo = h('article', { clase: 'panel atencion', tabindex: '-1' },
       h('div', { clase: 'cabeza' },
@@ -342,7 +350,7 @@
           h('thead', { clase: 'oculto' }, h('tr', {}, h('th', { scope: 'col' }, 'Examen'), h('th', { scope: 'col' }, 'Resultado'))),
           h('tbody', {}, g.items.map(function (x) {
             return h('tr', {}, h('th', { scope: 'row' }, x.nombre),
-              h('td', {}, x.valor, x.nota && h('small', {}, x.nota), x.aviso && h('small', { clase: 'ojo' }, x.aviso)));
+              h('td', {}, partes(x), x.nota && h('small', {}, x.nota), x.aviso && h('small', { clase: 'ojo' }, x.aviso)));
           })));
       })),
       !a.grupos.length && h('p', {}, 'Todavía no hay resultados en el registro para esta atención.'),
@@ -362,6 +370,16 @@
   }
 
   /* ---------- revisión del Excel (administrador) ---------- */
+  /** Abreviaturas de orina más usadas en diciembre de 2026. El significado es una
+   *  suposición por confirmar: por eso solo sale en Revisión, nunca en una ficha. */
+  var SIGLAS = [
+    ['Examen físico-químico', [['A, AM, AMA', 'Amarillo'], ['AC', 'Amarillo claro'], ['AO', 'Amarillo oscuro'], ['AP', 'Amarillo pajizo'], ['AMB', 'Ámbar'],
+      ['LT, LTB', 'Ligeramente turbio'], ['TB', 'Turbio'], ['T', '¿Turbio o transparente?'], ['L+', 'Leucocitos'], ['S+', 'Sangre'], ['P+', 'Proteínas'],
+      ['G+', 'Glucosa'], ['C+', 'Cuerpos cetónicos'], ['N+', 'Nitritos'], ['B+', 'Bilirrubina'], ['U+', 'Urobilinógeno'], ['AA+', 'Ácido ascórbico']]],
+    ['Sedimento urinario', [['CEE, CE ESC, CESC', 'Células epiteliales escasas'], ['CER, CERC, CE REGC', 'Células epiteliales en regular cantidad'], ['CEA, CE ABUND', 'Células epiteliales abundantes'],
+      ['L 8-10', 'Leucocitos, 8 a 10 por campo'], ['H 2-3', 'Hematíes, 2 a 3 por campo'], ['UA', 'Uratos amorfos'], ['FM', 'Filamento mucoide'], ['FA', '¿Fosfatos amorfos?'], ['LEV', 'Levaduras']]],
+    ['Gram sin centrifugar', [['NG', 'No se observan gérmenes'], ['NEG', '¿Lo mismo que NG?'], ['BGN', 'Bacilos gramnegativos'], ['CGP', 'Cocos grampositivos'], ['ESC o E, antes o después', 'Escasos'], ['RC o R', 'Regular cantidad']]]
+  ];
   async function revision() {
     var n = ++turno; seccion('revision'); mostrar(cargando('Revisando el Excel…'));
     try {
@@ -379,7 +397,11 @@
                 h('tbody', {}, r.examenes.map(function (e) { return h('tr', {}, h('th', { scope: 'row' }, e.examen), h('td', {}, miles(e.pedidos)), h('td', {}, miles(e.sin))); })))),
             h('li', {}, '¿Cómo se registra a un recién nacido? Algunos están sin documento y otros tienen 8 dígitos: ¿es el DNI del bebé, el de la madre o el número del CNV?'),
             h('li', {}, '¿Cómo se registra a un extranjero? El Excel solo tiene la columna DNI. ¿Se puede escribir el carné completo, con sus ceros?'),
-            h('li', {}, 'Si un resultado se corrige después de anotarlo, ¿cómo se marca en el Excel?'))),
+            h('li', {}, 'Si un resultado se corrige después de anotarlo, ¿cómo se marca en el Excel?'),
+            h('li', {}, '¿Qué significa cada abreviatura de orina? Lo de la segunda columna es una suposición: corríjala a mano donde haga falta.',
+              SIGLAS.map(function (g) { return h('table', { clase: 'cuenta siglas' }, h('caption', {}, g[0]),
+                h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'En el Excel'), h('th', { scope: 'col' }, '¿Significa esto?'), h('th', { scope: 'col' }, 'Corrección'))),
+                h('tbody', {}, g[1].map(function (s) { return h('tr', {}, h('th', { scope: 'row' }, s[0]), h('td', {}, s[1]), h('td', {})); }))); })))),
         h('div', { clase: 'panel' }, h('h2', {}, 'Celdas para revisar'),
           h('p', { clase: 'nota' }, 'El número es la fila. Si lleva letras delante, es la celda: N200 es la columna N, fila 200.'),
           r.temas.map(function (x) {
