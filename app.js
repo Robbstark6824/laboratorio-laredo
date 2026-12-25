@@ -133,7 +133,8 @@
     if (sesion && !sesion.m) { if (Date.now() - toque >= INACTIVIDAD) porInactividad(); }
     // Instalada, puede quedar abierta días: al volver, toma la última versión. Con la
     // sesión mantenida, solo tras una hora sin tocarla, para no quitarle lo que mira.
-    else if (Date.now() - (sesion ? toque : abierta) > 3600000 && ![].some.call(document.querySelectorAll('input:not([type=checkbox])'), function (i) { return i.value; })) location.reload();
+    else if (Date.now() - (sesion ? toque : abierta) > 3600000 && ![].some.call(document.querySelectorAll('input:not([type=checkbox])'), function (i) { return i.value; })) return location.reload();
+    contarSolicitudes();
   });
 
   /** El botón Atrás del celular vuelve a la búsqueda en vez de cerrar la aplicación. */
@@ -270,6 +271,21 @@
     [].forEach.call($('menu').querySelectorAll('[data-s]'), function (b) {
       if (b.dataset.s === s) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
+    if (s !== 'accesos') contarSolicitudes();      // allí el número sale de la misma lista
+  }
+  /** Número rojo junto a Accesos: cuántas personas esperan aprobación. Si no se puede
+   *  contar, queda como estaba y no interrumpe. */
+  async function contarSolicitudes() {
+    if (!sesion || !yo || !yo.activo || yo.rol !== 'admin') return;
+    try { numero((await base('GET', 'lab_usuarios?select=activo,lab_auditoria(id)&lab_auditoria.limit=1&activo=is.false')).filter(espera).length); }
+    catch (e) { if (!sesion && yo) olvidar(); }      // salió en otra ventana
+  }
+  /** Quien ya hizo consultas tuvo acceso: si no está activo, es que se le quitó. */
+  function espera(u) { return !u.activo && !u.lab_auditoria.length; }
+  function numero(n) {
+    var b = $('menu').querySelector('[data-s=accesos]'); if (!b) return;
+    b.replaceChildren('Accesos'); b.removeAttribute('aria-label');
+    if (n) { b.append(h('span', { clase: 'numero' }, n)); b.setAttribute('aria-label', 'Accesos: ' + plural(n, 'solicitud pendiente', 'solicitudes pendientes')); }
   }
   /* ---------- búsqueda ---------- */
   function buscador() {
@@ -516,16 +532,18 @@
     var n = ++turno; dentro(); seccion('accesos'); mostrar(cargando('Cargando accesos…'));
     try {
       var l = await Promise.all([
-        base('GET', 'lab_usuarios?select=id,nombre,servicio,correo,colegiatura,rol,activo&order=activo,nombre'),
+        base('GET', 'lab_usuarios?select=id,nombre,servicio,correo,colegiatura,rol,activo,lab_auditoria(id)&lab_auditoria.limit=1&order=activo,nombre'),
         base('GET', 'lab_auditoria?select=creado,accion,detalle,lab_usuarios(nombre)&order=creado.desc&limit=50')]);
       if (n !== turno) return;
+      l[0].sort(function (a, b) { return espera(b) - espera(a); });      // las solicitudes, arriba
+      numero(l[0].filter(espera).length);
       var err = h('p', { clase: 'error', role: 'alert' });
       mostrar(h('button', { clase: 'enlace', onclick: buscador }, 'Volver a la búsqueda'),
         h('div', { clase: 'panel' }, h('h1', {}, 'Accesos'),
           h('p', { clase: 'nota' }, 'El correo no se verifica al crear la cuenta. Antes de aprobar, confirme con la persona que la cuenta es suya.'),
           err, h('ul', { clase: 'lista' }, l[0].map(function (u) {
           return h('li', {}, h('div', { clase: 'fila' },
-            h('strong', {}, u.nombre), h('span', { clase: 'der' }, u.activo ? (u.rol === 'admin' ? 'Administrador' : 'Aprobado') : 'Pendiente'),
+            h('strong', {}, u.nombre), h('span', { clase: 'der' }, u.activo ? (u.rol === 'admin' ? 'Administrador' : 'Aprobado') : espera(u) ? 'Pendiente' : 'Sin acceso'),
             h('span', {}, [u.servicio, u.correo, u.colegiatura && 'Colegiatura ' + u.colegiatura].filter(Boolean).join(' · ')),
             u.id !== yo.id && h('button', { clase: 'boton ' + (u.activo ? 'claro' : ''), onclick: async function (ev) {
               ev.target.disabled = true;
