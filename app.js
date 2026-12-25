@@ -1,12 +1,13 @@
 /* Laboratorio · Hospital Distrital de Laredo — consulta de resultados (solo lectura).
    Los datos de pacientes viven solo en la memoria de la página: no se guardan
-   en el equipo, y la sesión se borra al cerrar la pestaña. */
+   en el equipo. La sesión se borra al cerrar la pestaña, salvo que la persona
+   marque «Mantener mi sesión en este equipo»: entonces dura hasta que toque Salir. */
 (function () {
   'use strict';
   if (window.top !== window.self) return;      // nadie puede mostrarla dentro de otra página
   var C = window.CONFIG, $ = function (id) { return document.getElementById(id); };
   var vista = $('vista'), LLAVE = 'lab.sesion', TOQUE = 'lab.toque', INACTIVIDAD = 15 * 60000;
-  var sesion = JSON.parse(sessionStorage.getItem(LLAVE) || 'null');
+  var sesion = leer(sessionStorage) || leer(localStorage);
   var yo = null, ultima = { q: '', r: null }, reloj = 0, turno = 0;
   var toque = Number(sessionStorage.getItem(TOQUE)) || Date.now(), abierta = Date.now();
 
@@ -39,15 +40,25 @@
   }
 
   /* ---------- sesión ---------- */
-  function guardar(s) {
-    sesion = s && { a: s.access_token, r: s.refresh_token, v: Date.now() + (s.expires_in || 3600) * 1000 };
-    if (sesion) sessionStorage.setItem(LLAVE, JSON.stringify(sesion)); else { sessionStorage.removeItem(LLAVE); sessionStorage.removeItem(TOQUE); }
+  function leer(donde) { return JSON.parse(donde.getItem(LLAVE) || 'null'); }
+  /** m: mantener en este equipo. Al renovar la sesión se conserva lo elegido. */
+  function guardar(s, m) {
+    if (m === undefined) m = !!(sesion && sesion.m);
+    sesion = s && { a: s.access_token, r: s.refresh_token, v: Date.now() + (s.expires_in || 3600) * 1000, m: m };
+    sessionStorage.removeItem(LLAVE); localStorage.removeItem(LLAVE);
+    if (sesion) (m ? localStorage : sessionStorage).setItem(LLAVE, JSON.stringify(sesion)); else sessionStorage.removeItem(TOQUE);
   }
   function salir(motivo) {
-    if (sesion) fetch(C.SB_URL + '/auth/v1/logout', { method: 'POST', headers: cab(sesion.a) }).catch(function () {});
+    // scope=local: cerrar aquí no cierra la sesión de sus otros equipos.
+    if (sesion) fetch(C.SB_URL + '/auth/v1/logout?scope=local', { method: 'POST', headers: cab(sesion.a) }).catch(function () {});
+    olvidar(motivo);
+  }
+  function olvidar(motivo) {
     guardar(null); yo = null; ultima = { q: '', r: null }; turno++;
     entrar(motivo);
   }
+  // Si sale en otra ventana del mismo equipo, esta también vuelve al ingreso.
+  window.addEventListener('storage', function (ev) { if (ev.key === LLAVE && !ev.newValue && sesion && sesion.m) { sesion = null; olvidar(); } });
   function cab(jwt) {
     var c = { apikey: C.SB_KEY, 'Content-Type': 'application/json' };
     if (jwt) c.Authorization = 'Bearer ' + jwt;
@@ -60,6 +71,10 @@
   async function auth(ruta, cuerpo) {
     var r = await red(C.SB_URL + '/auth/v1/' + ruta, { method: 'POST', headers: cab(), body: JSON.stringify(cuerpo) });
     var d = await r.json().catch(function () { return {}; });
+    // Si el servicio falla al renovar, la sesión guardada no se pierde.
+    if (ruta.indexOf('refresh_token') > 0 && (r.status === 429 || r.status >= 500)) {
+      var f = new Error('El servicio no responde. Intente de nuevo en unos minutos.'); f.tipo = 'red'; throw f;
+    }
     if (!r.ok) {
       var cod = d.error_code || '';
       throw new Error(cod === 'email_not_confirmed' ? 'Falta confirmar su correo. Abra el enlace que le enviamos.'
@@ -72,6 +87,8 @@
     return d;
   }
   async function jwt() {
+    // Otra ventana pudo haberla renovado o cerrado: vale lo que está guardado.
+    if (sesion && sesion.m) sesion = leer(localStorage);
     if (!sesion) throw vencida();
     if (sesion.v - Date.now() < 60000) {
       try { guardar(await auth('token?grant_type=refresh_token', { refresh_token: sesion.r })); } catch (e) { throw e.tipo === 'red' ? e : vencida(); }
@@ -106,16 +123,17 @@
    *  el reloj se detiene mientras la aplicación está en segundo plano. */
   function vigilar() {
     clearTimeout(reloj);
-    if (sesion && Date.now() - toque >= INACTIVIDAD) { porInactividad(); return true; }
+    if (sesion && !sesion.m && Date.now() - toque >= INACTIVIDAD) { porInactividad(); return true; }
     toque = Date.now();
-    if (sesion) { sessionStorage.setItem(TOQUE, toque); reloj = setTimeout(porInactividad, INACTIVIDAD); }
+    if (sesion && !sesion.m) { sessionStorage.setItem(TOQUE, toque); reloj = setTimeout(porInactividad, INACTIVIDAD); }
   }
-  function porInactividad() { if (sesion) salir('La sesión se cerró por 15 minutos sin uso.'); }
+  function porInactividad() { if (sesion && !sesion.m) salir('La sesión se cerró por 15 minutos sin uso.'); }
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) return;
-    if (sesion) { if (Date.now() - toque >= INACTIVIDAD) porInactividad(); }
-    // Instalada, puede quedar abierta días: al volver a la portada, toma la última versión.
-    else if (Date.now() - abierta > 3600000 && ![].some.call(document.querySelectorAll('input'), function (i) { return i.value; })) location.reload();
+    if (sesion && !sesion.m) { if (Date.now() - toque >= INACTIVIDAD) porInactividad(); }
+    // Instalada, puede quedar abierta días: al volver, toma la última versión. Con la
+    // sesión mantenida, solo tras una hora sin tocarla, para no quitarle lo que mira.
+    else if (Date.now() - (sesion ? toque : abierta) > 3600000 && ![].some.call(document.querySelectorAll('input:not([type=checkbox])'), function (i) { return i.value; })) location.reload();
   });
 
   /** El botón Atrás del celular vuelve a la búsqueda en vez de cerrar la aplicación. */
@@ -185,9 +203,14 @@
       !aviso && h('p', { clase: 'nota' }, 'Ingrese con su correo y contraseña.'),
       aviso && h('p', { clase: 'avisos', role: 'status' }, aviso),
       campo('Correo', { name: 'email', type: 'email', autocomplete: 'username' }),
-      campo('Contraseña', { name: 'password', type: 'password', autocomplete: 'current-password' })
-    ], 'Ingresar', async function (d) { guardar(await auth('token?grant_type=password', d)); await arrancar(); },
-    [C.DEMO && h('button', { clase: 'boton claro', type: 'button', onclick: async function () { guardar(await auth('token?grant_type=password', { demo: true })); arrancar(); } }, 'Entrar a la demostración'),
+      campo('Contraseña', { name: 'password', type: 'password', autocomplete: 'current-password' }),
+      h('label', { clase: 'mantener' }, h('input', { type: 'checkbox', name: 'mantener' }),
+        h('span', {}, 'Mantener mi sesión en este equipo', h('small', {}, 'Márquelo solo si el equipo es suyo y tiene bloqueo de pantalla.')))
+    ], 'Ingresar', async function (d) {
+      var m = !!d.mantener; delete d.mantener;
+      guardar(await auth('token?grant_type=password', d), m); await arrancar();
+    },
+    [C.DEMO && h('button', { clase: 'boton claro', type: 'button', onclick: async function (ev) { var m = ev.currentTarget.form.elements.mantener.checked; guardar(await auth('token?grant_type=password', { demo: true }), m); arrancar(); } }, 'Entrar a la demostración'),
       h('p', { clase: 'cambio' }, '¿Todavía no tiene cuenta? ', h('button', { clase: 'enlace', type: 'button', onclick: crearCuenta }, 'Crear una cuenta')),
       !instalada() && h('button', { clase: 'enlace instalar', type: 'button', onclick: instalar }, 'Instalar en este equipo')]));
   }
@@ -221,7 +244,12 @@
     try {
       var id = JSON.parse(atob(sesion.a.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub;
       yo = (await base('GET', 'lab_usuarios?select=id,nombre,servicio,rol,activo&id=eq.' + id))[0] || null;
-    } catch (e) { return salir(e.tipo ? e.message : 'No se pudo comprobar su acceso. Intente de nuevo.'); }
+    } catch (e) {
+      // Sin internet, la sesión mantenida se conserva y se puede reintentar.
+      if (sesion && sesion.m && e.tipo !== 'sesion') return portada(h('div', { clase: 'acceso' }, h('h1', {}, 'No se pudo comprobar su acceso'),
+        h('p', {}, e.message), h('button', { clase: 'boton', onclick: arrancar }, 'Intentar de nuevo')));
+      return salir(e.tipo ? e.message : 'No se pudo comprobar su acceso. Intente de nuevo.');
+    }
     menu();
     if (!yo) return pedirAcceso();
     if (!yo.activo) return portada(h('div', { clase: 'acceso' }, h('h1', {}, 'Solicitud enviada'),

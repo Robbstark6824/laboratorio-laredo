@@ -80,6 +80,9 @@ input { width: 100%; min-height: 52px; padding: .5rem 1rem; border: 1px solid va
 .acceso { width: 100%; max-width: 24rem; margin: auto; display: grid; gap: 1.25rem; }
 .acceso h1 + .nota { margin-top: -.75rem; font-size: 1rem; }
 .campo { display: grid; gap: .375rem; }
+.mantener { display: flex; gap: .75rem; align-items: flex-start; min-height: 44px; cursor: pointer; }
+.mantener input { width: 1.5rem; min-height: 0; height: 1.5rem; flex: none; padding: 0; }
+.mantener small { display: block; color: var(--tinta2); font-weight: 400; }
 .clave { position: relative; }
 .clave input { padding-right: 6rem; }
 .clave button { position: absolute; inset: 4px 4px 4px auto; padding: 0 .875rem; min-height: 44px; border: 0; border-radius: 7px; background: none; color: var(--azul); font-weight: 600; cursor: pointer; }
