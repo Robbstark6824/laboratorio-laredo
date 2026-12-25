@@ -427,7 +427,7 @@
           h('thead', { clase: 'oculto' }, h('tr', {}, h('th', { scope: 'col' }, 'Examen'), h('th', { scope: 'col' }, 'Resultado'))),
           h('tbody', {}, g.items.map(function (x) {
             return h('tr', {}, h('th', { scope: 'row' }, x.nombre),
-              h('td', {}, partes(x), x.nota && h('small', {}, x.nota), x.aviso && h('small', { clase: 'ojo' }, x.aviso)));
+              h('td', {}, partes(x), x.aviso && h('small', { clase: 'ojo' }, x.aviso)));
           })));
       })),
       !a.grupos.length && h('p', {}, 'Todavía no hay resultados en el registro para esta atención.'),
@@ -468,6 +468,7 @@
           h('div', { clase: 'cabeza' }, h('h1', {}, 'Revisión del Excel del laboratorio'), h('button', { clase: 'boton claro no-imprimir', type: 'button', onclick: function () { window.print(); } }, 'Imprimir')),
           h('p', {}, 'Registro de ' + mes(r.mes) + ', leído a las ' + hora(r.leido) + ': ' + plural(r.atenciones, 'atención', 'atenciones') + ', ' + plural(r.pacientes, 'paciente', 'pacientes') + ' y ' + plural(r.resultados, 'resultado', 'resultados') + '. Cada resultado está en la ficha de un paciente.'),
           h('p', { clase: 'nota' }, 'Esta lista no incluye nombres, documentos ni resultados de pacientes.'), avisos(r.avisos)),
+        r.historial && historial(r.historial),
         h('div', { clase: 'panel' }, h('h2', {}, 'Para preguntar en el laboratorio'),
           h('ol', { clase: 'preguntas' },
             r.examenes.length > 0 && h('li', {}, '¿Dónde se anota el resultado de estos exámenes? Se piden, pero en el Excel casi nunca aparece.',
@@ -487,6 +488,27 @@
               x.lugares.map(function (l) { return h('p', { clase: 'lugares' }, h('b', {}, l.hoja + ': '), l.lista.join(', ')); }));
           })));
     } catch (e) { var m = fallo(e); if (m) mostrar(h('div', { clase: 'panel' }, h('p', { clase: 'error', role: 'alert' }, m), h('button', { clase: 'boton', onclick: buscador }, 'Volver a la búsqueda'))); }
+  }
+
+  /** Los meses guardados en la base de datos. Solo cantidades. */
+  function historial(x) {
+    var err = h('p', { clase: 'error', role: 'alert' });
+    return h('div', { clase: 'panel no-imprimir' }, h('h2', {}, 'Historial guardado'),
+      avisos([x.falta && 'Falta agregar el Excel de ' + mes(x.falta) + '. Mientras tanto, sus resultados no se ven ni se guardan.',
+        x.activo && x.fallo && 'La última copia no se pudo guardar: ' + x.fallo + '. Se reintenta cada minuto.'].filter(Boolean)),
+      !x.activo ? [
+        h('p', {}, 'Todavía no se guarda. Al activarlo, los resultados de cada mes se copian a la base de datos y siguen disponibles cuando el laboratorio cambie de Excel.'),
+        h('p', { clase: 'nota' }, 'El Excel no se modifica. No se guardan pruebas de VIH, teléfonos ni direcciones.'), err,
+        h('button', { clase: 'boton', type: 'button', onclick: async function (ev) {
+          var b = ev.currentTarget; b.disabled = true; err.textContent = '';
+          try { await pedir({ accion: 'vincular' }); revision(); }
+          catch (e) { var m = fallo(e); if (m) err.textContent = m; b.disabled = false; }
+        } }, 'Activar el historial')]
+      : !x.meses.length ? h('p', {}, 'Activado. La primera copia tarda unos minutos: vuelva a abrir esta página para verla.')
+      : [h('table', { clase: 'cuenta meses' }, h('thead', {}, h('tr', {}, ['Mes', 'Atenciones', 'Resultados', 'Corregidas'].map(function (t) { return h('th', { scope: 'col' }, t); }))),
+          h('tbody', {}, x.meses.map(function (m) { return h('tr', {}, h('th', { scope: 'row' }, mes(m.mes), m.congelado && h('small', {}, 'El Excel perdió filas: se conservan las guardadas')),
+            h('td', {}, miles(m.atenciones)), h('td', {}, miles(m.resultados)), h('td', {}, miles(m.corregidas))); }))),
+        h('p', { clase: 'nota' }, 'Última copia: ' + new Date(x.meses.map(function (m) { return m.guardado; }).sort().pop()).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short', hour12: false }) + '. Corregidas: filas que el laboratorio cambió o quitó; la versión anterior queda guardada.')]);
   }
 
   /* ---------- accesos (administrador) ---------- */

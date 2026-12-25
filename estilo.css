@@ -197,6 +197,11 @@ td small.ojo { color: var(--aviso); font-weight: 600; }
 .cuenta { width: min(30rem, 100%); margin-top: .5rem; }
 .cuenta thead th { font-weight: 600; font-size: .9375rem; }
 .cuenta td, .cuenta thead th + th { text-align: right; width: 26%; }
+.meses { width: min(40rem, 100%); table-layout: auto; }
+.meses th, .meses td { overflow-wrap: normal; }
+.meses td, .meses thead th + th { width: auto; padding-right: 0; padding-left: .75rem; }
+.meses th small { display: block; color: var(--aviso); font-size: .875rem; }
+.meses tbody th { width: auto; }
 .siglas { width: min(44rem, 100%); margin-top: 1rem; }
 .siglas td, .siglas thead th + th { text-align: left; width: 38%; }
 .siglas thead th:last-child, .siglas td:last-child { width: 30%; }
@@ -240,6 +245,7 @@ td small.ojo { color: var(--aviso); font-weight: 600; }
   .lista .fila { padding-inline: 1rem; }
   .paciente h1 { font-size: 1.25rem; }
   .datos { font-size: .9375rem; }
+  .meses thead th { font-size: .8125rem; }
   .servicios > .opciones > .boton { width: 100%; }
 }
 
