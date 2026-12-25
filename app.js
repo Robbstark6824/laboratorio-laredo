@@ -274,9 +274,15 @@
   /* ---------- búsqueda ---------- */
   function buscador() {
     seccion('pacientes');
-    var zona = h('div', { clase: 'zona' }), entrada = h('input', { type: 'search', name: 'q', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', enterkeyhint: 'search', maxlength: 80 });
+    var zona = h('div', { clase: 'zona' }), entrada = h('input', { id: 'q', type: 'search', name: 'q', oninput: alEscribir, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', enterkeyhint: 'search', maxlength: 80 });
     entrada.value = ultima.q;
     var boton = h('button', { clase: 'boton', type: 'submit' }, 'Buscar');
+    var limpiar = h('button', { type: 'button', 'aria-label': 'Limpiar la búsqueda', onclick: function () {
+      turno++; ultima = { q: '', r: null };      // si había una búsqueda en camino, se descarta
+      entrada.value = ''; boton.disabled = false; alEscribir(); zona.replaceChildren(ayuda()); anunciar('Búsqueda limpia'); entrada.focus();
+    } }, 'Limpiar');
+    function alEscribir() { limpiar.hidden = !entrada.value; }
+    alEscribir();
     var f = h('form', { clase: 'banda', role: 'search', onsubmit: async function (ev) {
       ev.preventDefault();
       var q = entrada.value.trim(), n = ++turno; if (!q) return entrada.focus();
@@ -289,8 +295,8 @@
         zona.replaceChildren(resultados(r));
       } catch (e) { var m = fallo(e); if (m && n === turno) zona.replaceChildren(h('p', { clase: 'error', role: 'alert' }, m)); }
       boton.disabled = false;
-    } }, h('h1', {}, 'Buscar paciente'), h('div', { clase: 'buscador' },
-      h('label', {}, 'Apellidos, DNI u otro documento, historia clínica o código', entrada), boton));
+    } }, h('h1', {}, 'Buscar paciente'), h('div', { clase: 'buscador' }, h('div', { clase: 'campo' },
+      h('label', { for: 'q' }, 'Apellidos, DNI u otro documento, historia clínica o código'), h('div', { clase: 'clave' }, entrada, limpiar)), boton));
     zona.append(ultima.r ? resultados(ultima.r) : ayuda());
     mostrar(f, zona);
     if (!ultima.r) entrada.focus();

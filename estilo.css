@@ -98,6 +98,8 @@ input { width: 100%; min-height: 52px; padding: .5rem 1rem; border: 1px solid va
 .banda { background: var(--azul); color: #fff; margin-top: -1.5rem; padding: 2.25rem 0 2.75rem; display: grid; gap: 1.25rem; box-shadow: 0 0 0 100vmax var(--azul); clip-path: inset(0 -100vmax); }
 .banda label { font-weight: 400; color: #D5E3F7; }
 .banda input { min-height: 60px; font-size: 1.1875rem; padding-inline: 1.25rem; border-color: transparent; color: var(--tinta); }
+.banda .clave input { padding-right: 6.5rem; }
+.banda input::-webkit-search-cancel-button { display: none; }   /* ya está «Limpiar» */
 .banda :focus-visible { outline-color: var(--ambar); }
 .banda .boton { min-height: 60px; padding-inline: 2.25rem; background: var(--ambar); color: #2A1B03; font-size: 1.0625rem; }
 .buscador { display: grid; grid-template-columns: 1fr auto; gap: .75rem; align-items: end; }
