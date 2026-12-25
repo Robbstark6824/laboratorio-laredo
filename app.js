@@ -244,7 +244,7 @@
     mostrar(cargando('Comprobando su acceso…'));
     try {
       var id = JSON.parse(atob(sesion.a.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub;
-      yo = (await base('GET', 'lab_usuarios?select=id,nombre,servicio,rol,activo&id=eq.' + id))[0] || null;
+      yo = (await base('GET', 'lab_usuarios?select=id,nombre,servicio,rol,activo,denegado&id=eq.' + id))[0] || null;
     } catch (e) {
       // Sin internet, la sesión mantenida se conserva y se puede reintentar.
       if (sesion && sesion.m && e.tipo !== 'sesion') return portada(h('div', { clase: 'acceso' }, h('h1', {}, 'No se pudo comprobar su acceso'),
@@ -253,6 +253,8 @@
     }
     menu();
     if (!yo) return pedirAcceso();
+    if (yo.denegado) return portada(h('div', { clase: 'acceso' }, h('h1', {}, 'Cuenta sin acceso'),
+      h('p', {}, 'Si cree que es un error, comuníquese con el laboratorio.')));
     if (!yo.activo) return portada(h('div', { clase: 'acceso' }, h('h1', {}, 'Solicitud enviada'),
       h('p', {}, 'Un administrador del laboratorio debe aprobar su acceso.'),
       h('button', { clase: 'boton', onclick: arrancar }, 'Comprobar de nuevo')));
@@ -277,11 +279,11 @@
    *  contar, queda como estaba y no interrumpe. */
   async function contarSolicitudes() {
     if (!sesion || !yo || !yo.activo || yo.rol !== 'admin') return;
-    try { numero((await base('GET', 'lab_usuarios?select=activo,lab_auditoria(id)&lab_auditoria.limit=1&activo=is.false')).filter(espera).length); }
+    try { numero((await base('GET', 'lab_usuarios?select=id&activo=is.false&denegado=is.false')).length); }
     catch (e) { if (!sesion && yo) olvidar(); }      // salió en otra ventana
   }
-  /** Quien ya hizo consultas tuvo acceso: si no está activo, es que se le quitó. */
-  function espera(u) { return !u.activo && !u.lab_auditoria.length; }
+  /** denegado: el administrador rechazó la solicitud o quitó el acceso. */
+  function espera(u) { return !u.activo && !u.denegado; }
   function numero(n) {
     var b = $('menu').querySelector('[data-s=accesos]'); if (!b) return;
     b.replaceChildren('Accesos'); b.removeAttribute('aria-label');
@@ -532,12 +534,18 @@
     var n = ++turno; dentro(); seccion('accesos'); mostrar(cargando('Cargando accesos…'));
     try {
       var l = await Promise.all([
-        base('GET', 'lab_usuarios?select=id,nombre,servicio,correo,colegiatura,rol,activo,lab_auditoria(id)&lab_auditoria.limit=1&order=activo,nombre'),
+        base('GET', 'lab_usuarios?select=id,nombre,servicio,correo,colegiatura,rol,activo,denegado&order=denegado,activo,nombre'),
         base('GET', 'lab_auditoria?select=creado,accion,detalle,lab_usuarios(nombre)&order=creado.desc&limit=50')]);
       if (n !== turno) return;
-      l[0].sort(function (a, b) { return espera(b) - espera(a); });      // las solicitudes, arriba
       numero(l[0].filter(espera).length);
       var err = h('p', { clase: 'error', role: 'alert' });
+      var permiso = function (u, dar, texto) {
+        return h('button', { clase: 'boton ' + (dar ? '' : 'claro'), 'aria-label': texto + ': ' + u.nombre, onclick: async function (ev) {
+          ev.target.disabled = true;
+          try { await base('PATCH', 'lab_usuarios?id=eq.' + u.id, { activo: dar, denegado: !dar }); accesos(); }
+          catch (e) { var m = fallo(e); if (m) err.textContent = m; ev.target.disabled = false; }
+        } }, texto);
+      };
       mostrar(h('button', { clase: 'enlace', onclick: buscador }, 'Volver a la búsqueda'),
         h('div', { clase: 'panel' }, h('h1', {}, 'Accesos'),
           h('p', { clase: 'nota' }, 'El correo no se verifica al crear la cuenta. Antes de aprobar, confirme con la persona que la cuenta es suya.'),
@@ -545,11 +553,9 @@
           return h('li', {}, h('div', { clase: 'fila' },
             h('strong', {}, u.nombre), h('span', { clase: 'der' }, u.activo ? (u.rol === 'admin' ? 'Administrador' : 'Aprobado') : espera(u) ? 'Pendiente' : 'Sin acceso'),
             h('span', {}, [u.servicio, u.correo, u.colegiatura && 'Colegiatura ' + u.colegiatura].filter(Boolean).join(' · ')),
-            u.id !== yo.id && h('button', { clase: 'boton ' + (u.activo ? 'claro' : ''), onclick: async function (ev) {
-              ev.target.disabled = true;
-              try { await base('PATCH', 'lab_usuarios?id=eq.' + u.id, { activo: !u.activo }); accesos(); }
-              catch (e) { var m = fallo(e); if (m) err.textContent = m; ev.target.disabled = false; }
-            } }, u.activo ? 'Quitar acceso' : 'Aprobar')));
+            u.id !== yo.id && h('div', { clase: 'permisos' },
+              espera(u) && [permiso(u, true, 'Aprobar'), permiso(u, false, 'Rechazar')],
+              u.activo && permiso(u, false, 'Quitar acceso'), u.denegado && permiso(u, true, 'Dar acceso'))));
         }))),
         h('div', { clase: 'panel' }, h('h2', {}, 'Últimas consultas'),
           l[1].length ? h('ul', { clase: 'lista' }, l[1].map(function (a) {

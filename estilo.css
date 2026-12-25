@@ -121,7 +121,8 @@ input { width: 100%; min-height: 52px; padding: .5rem 1rem; border: 1px solid va
 .fila > span { color: var(--tinta2); font-size: .9375rem; }
 .fila > span.der { text-align: right; font-variant-numeric: tabular-nums; }
 .fila > .tags { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .375rem; margin-top: .375rem; }
-.fila > .boton { justify-self: end; }
+.fila > .permisos { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin-top: .5rem; }
+.permisos .boton { min-height: 44px; padding-inline: 1.125rem; }
 
 /* Servicio: nombre siempre escrito; el color solo acompaña */
 .tag { display: inline-block; padding: .0625rem .5625rem; border-radius: 6px; font-size: .875rem; font-weight: 600; background: #E7EBF0; color: #3A4759; }
